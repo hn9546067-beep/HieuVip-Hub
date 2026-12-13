@@ -1,0 +1,176 @@
+-- HieuVip Hub | Fix Lag
+-- Đặt trong StarterPlayer > StarterPlayerScripts (LocalScript)
+
+local Players = game:GetService("Players")
+local Lighting = game:GetService("Lighting")
+local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
+
+local lp = Players.LocalPlayer
+
+local boosted = false
+local originals = {} -- lưu giá trị gốc để khôi phục
+local conn
+
+local function save(obj, prop)
+	originals[obj] = originals[obj] or {}
+	if originals[obj][prop] == nil then
+		originals[obj][prop] = obj[prop]
+	end
+end
+
+local function optimize(obj)
+	if obj:IsA("ParticleEmitter") or obj:IsA("Trail") or obj:IsA("Beam")
+		or obj:IsA("Smoke") or obj:IsA("Fire") or obj:IsA("Sparkles") then
+		save(obj, "Enabled")
+		obj.Enabled = false
+	elseif obj:IsA("BasePart") then
+		save(obj, "Material")
+		save(obj, "Reflectance")
+		save(obj, "CastShadow")
+		obj.Material = Enum.Material.SmoothPlastic
+		obj.Reflectance = 0
+		obj.CastShadow = false
+	elseif obj:IsA("PostEffect") then
+		save(obj, "Enabled")
+		obj.Enabled = false
+	end
+end
+
+local function applyBoost()
+	save(Lighting, "GlobalShadows")
+	save(Lighting, "FogEnd")
+	Lighting.GlobalShadows = false
+	Lighting.FogEnd = 9e9
+
+	pcall(function()
+		local rs = settings().Rendering
+		save(rs, "QualityLevel")
+		rs.QualityLevel = Enum.QualityLevel.Level01
+	end)
+
+	local terrain = workspace:FindFirstChildOfClass("Terrain")
+	if terrain then
+		save(terrain, "WaterWaveSize")
+		save(terrain, "WaterWaveSpeed")
+		save(terrain, "WaterReflectance")
+		save(terrain, "WaterTransparency")
+		terrain.WaterWaveSize = 0
+		terrain.WaterWaveSpeed = 0
+		terrain.WaterReflectance = 0
+		terrain.WaterTransparency = 1
+	end
+
+	for _, o in ipairs(workspace:GetDescendants()) do optimize(o) end
+	for _, o in ipairs(Lighting:GetDescendants()) do optimize(o) end
+
+	conn = workspace.DescendantAdded:Connect(optimize)
+end
+
+local function removeBoost()
+	if conn then conn:Disconnect() conn = nil end
+	for obj, props in pairs(originals) do
+		if typeof(obj) == "Instance" and obj.Parent or obj == settings().Rendering then
+			for prop, val in pairs(props) do
+				pcall(function() obj[prop] = val end)
+			end
+		end
+	end
+	originals = {}
+end
+
+-- ========== GUI ==========
+local gui = Instance.new("ScreenGui")
+gui.Name = "HieuVipHubFixLag"
+gui.ResetOnSpawn = false
+gui.IgnoreGuiInset = true
+gui.Parent = lp:WaitForChild("PlayerGui")
+
+local function round(o, r)
+	local c = Instance.new("UICorner")
+	c.CornerRadius = UDim.new(0, r or 10)
+	c.Parent = o
+end
+
+local function label(parent, t, size, pos, bold)
+	local l = Instance.new("TextLabel")
+	l.BackgroundTransparency = 1
+	l.Text = t
+	l.TextColor3 = Color3.fromRGB(235, 235, 245)
+	l.Font = bold and Enum.Font.GothamBold or Enum.Font.Gotham
+	l.TextSize = 14
+	l.TextXAlignment = Enum.TextXAlignment.Left
+	l.Size = size
+	l.Position = pos
+	l.Parent = parent
+	return l
+end
+
+local toggleBtn = Instance.new("TextButton")
+toggleBtn.Size = UDim2.fromOffset(120, 36)
+toggleBtn.Position = UDim2.new(0, 12, 0, 12)
+toggleBtn.BackgroundColor3 = Color3.fromRGB(88, 101, 242)
+toggleBtn.Text = "☰ HieuVip"
+toggleBtn.TextColor3 = Color3.new(1, 1, 1)
+toggleBtn.Font = Enum.Font.GothamBold
+toggleBtn.TextSize = 14
+toggleBtn.Parent = gui
+round(toggleBtn, 18)
+
+local main = Instance.new("Frame")
+main.Size = UDim2.fromOffset(250, 140)
+main.Position = UDim2.new(0, 12, 0, 56)
+main.BackgroundColor3 = Color3.fromRGB(24, 25, 36)
+main.BackgroundTransparency = 0.05
+main.Visible = false
+main.Parent = gui
+round(main, 14)
+local st = Instance.new("UIStroke")
+st.Color = Color3.fromRGB(88, 101, 242)
+st.Thickness = 1.5
+st.Parent = main
+
+label(main, "HieuVip Hub", UDim2.new(1, -20, 0, 30), UDim2.fromOffset(14, 8), true).TextSize = 18
+
+toggleBtn.MouseButton1Click:Connect(function()
+	main.Visible = not main.Visible
+end)
+
+label(main, "Fix Lag (Boost FPS)", UDim2.fromOffset(150, 28), UDim2.fromOffset(14, 46))
+local sw = Instance.new("TextButton")
+sw.Size = UDim2.fromOffset(56, 26)
+sw.Position = UDim2.fromOffset(180, 47)
+sw.BackgroundColor3 = Color3.fromRGB(70, 72, 90)
+sw.Text = "OFF"
+sw.TextColor3 = Color3.new(1, 1, 1)
+sw.Font = Enum.Font.GothamBold
+sw.TextSize = 12
+sw.Parent = main
+round(sw, 13)
+
+local fpsLabel = label(main, "FPS: --", UDim2.fromOffset(200, 24), UDim2.fromOffset(14, 90), true)
+fpsLabel.TextColor3 = Color3.fromRGB(67, 181, 129)
+
+sw.MouseButton1Click:Connect(function()
+	boosted = not boosted
+	sw.Text = boosted and "ON" or "OFF"
+	TweenService:Create(sw, TweenInfo.new(0.15), {
+		BackgroundColor3 = boosted and Color3.fromRGB(67, 181, 129) or Color3.fromRGB(70, 72, 90)
+	}):Play()
+	if boosted then
+		task.spawn(applyBoost)
+	else
+		removeBoost()
+	end
+end)
+
+-- Đếm FPS
+local frames, last = 0, os.clock()
+RunService.RenderStepped:Connect(function()
+	frames += 1
+	local now = os.clock()
+	if now - last >= 0.5 then
+		fpsLabel.Text = "FPS: " .. math.floor(frames / (now - last))
+		frames, last = 0, now
+	end
+end)
